@@ -124,9 +124,10 @@ cargo clippy --all-targets -- -D warnings # lint (same as CI), warnings are erro
 cargo test                  # tests
 ```
 
-Cross-compiling from macOS no longer works (`ureq` → rustls → `ring` has C
-code needing a target C toolchain); CI's native Linux/macOS/Windows jobs are the
-cross-platform check.
+Cross-compiling from macOS no longer works (`ureq` → rustls → `aws-lc-rs` →
+`aws-lc-sys` has C code needing a target C toolchain and CMake; `ureq` 3.6
+replaced `ring` with it, which added ~1.5 MB to the release binary but no RSS);
+CI's native Linux/macOS/Windows jobs are the cross-platform check.
 
 ## CI / releases
 
