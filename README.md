@@ -29,6 +29,7 @@ Usage
 nvmtree                  # every version and its global packages, EOL versions marked
 nvmtree 24               # only matching versions
 nvmtree --table          # package × version matrix
+nvmtree --size           # disk space per version, and nvm's download cache
 nvmtree -u               # also check for package and Node updates (online)
 
 nvmtree diff 24 26       # what 24 has that 26 doesn't + the command to install it

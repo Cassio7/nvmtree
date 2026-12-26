@@ -1,4 +1,4 @@
-//! Disk usage of folders, for `nvmtree npx`.
+//! Disk usage of folders, for `--size` and `nvmtree npx`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

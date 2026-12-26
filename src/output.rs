@@ -121,6 +121,9 @@ pub fn tree(entries: &[Entry], upcoming_eol: bool) -> String {
             out.push('\n');
         }
         out += &version_heading(entry);
+        if let Some(size) = entry.size {
+            out += &format!("  {}", styled(Style::new(), &human_size(size)));
+        }
         if let Some(eol) = entry.eol.filter(|eol| eol.reached || upcoming_eol) {
             let (style, since) = match (eol.reached, eol.soon) {
                 (true, _) => (MISSING, "since "),
@@ -189,13 +192,15 @@ fn reached_eol(entry: &Entry) -> Option<crate::eol::Eol> {
     entry.eol.filter(|eol| eol.reached)
 }
 
-/// A matrix: one row per package, one column per Node version.
+/// A matrix: one row per package, one column per Node version, and a last
+/// row with their sizes when measured.
 pub fn table(entries: &[Entry]) -> String {
     let names: BTreeSet<&str> = entries
         .iter()
         .flat_map(|e| e.packages.iter().map(|p| p.name.as_str()))
         .collect();
-    if names.is_empty() {
+    let sized = entries.iter().any(|e| e.size.is_some());
+    if names.is_empty() && !sized {
         return styled(DIM, "(no global packages)") + "\n";
     }
 
@@ -239,6 +244,8 @@ pub fn table(entries: &[Entry]) -> String {
         }
     };
 
+    let size_cell = |entry: &Entry| entry.size.map_or_else(String::new, human_size);
+
     let first_width = names
         .iter()
         .map(|n| n.chars().count())
@@ -252,7 +259,7 @@ pub fn table(entries: &[Entry]) -> String {
             names
                 .iter()
                 .map(|n| cell(entry, n).1.chars().count())
-                .chain([header.chars().count()])
+                .chain([header.chars().count(), size_cell(entry).chars().count()])
                 .max()
                 .unwrap_or(0)
         })
@@ -272,6 +279,15 @@ pub fn table(entries: &[Entry]) -> String {
         for (entry, &width) in entries.iter().zip(&widths) {
             let (style, text) = cell(entry, name);
             row.push(padded(style, &text, width));
+        }
+        out += row.join("  ").trim_end();
+        out.push('\n');
+    }
+
+    if sized {
+        let mut row = vec![padded(DIM, "size", first_width)];
+        for (entry, &width) in entries.iter().zip(&widths) {
+            row.push(padded(DIM, &size_cell(entry), width));
         }
         out += row.join("  ").trim_end();
         out.push('\n');
@@ -709,6 +725,37 @@ pub fn found(found: &[Found]) -> String {
     out
 }
 
+/// Total size of the shown versions and of nvm's download cache, with how to
+/// free the space.
+pub fn size_summary(entries: &[Entry], download_cache: Option<u64>) -> String {
+    let mut out = String::new();
+    let mut line = |text: &str, hint: &str| {
+        let _ = writeln!(out, "{} {}", styled(Style::new(), text), styled(DIM, hint));
+    };
+    // The total of a single version is already next to its name.
+    if entries.len() > 1 {
+        let total = entries.iter().filter_map(|e| e.size).sum();
+        line(
+            &format!(
+                "{}, {}",
+                plural(entries.len(), "version"),
+                human_size(total)
+            ),
+            "· remove one: nvm uninstall <version>",
+        );
+    }
+    if let Some(bytes) = download_cache.filter(|&bytes| bytes > 0) {
+        line(
+            &format!("nvm download cache, {}", human_size(bytes)),
+            "· clean: nvm cache clear",
+        );
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!("\n{out}")
+}
+
 /// `bytes` as a short human-readable size: `512 B`, `5.6 MB`, `1.2 GB`.
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -1097,6 +1144,50 @@ v24.2.0 (default)
             out.ends_with("* default   EOL end of life   ↑ update available\n"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn renders_sizes() {
+        const MB: u64 = 1024 * 1024;
+        let mut entries = sample();
+        entries[0].size = Some(252 * MB);
+        entries[1].size = Some(200 * MB);
+        entries[2].size = Some(147 * MB);
+        entries[2].eol = Some(crate::eol::Eol {
+            date: "2025-04-30",
+            reached: true,
+            soon: true,
+        });
+
+        let out = plain(&tree(&entries, false));
+        assert!(out.starts_with("v26.1.0  252 MB\n"), "{out}");
+        assert!(out.contains("\nv24.2.0 (default)  200 MB\n"), "{out}");
+        assert!(
+            out.contains("\nv18.0.0  147 MB  (EOL since 2025-04-30)\n"),
+            "{out}"
+        );
+
+        let out = plain(&table(&entries));
+        assert!(
+            out.contains("\nsize          252 MB   200 MB    147 MB\n"),
+            "{out}"
+        );
+        // Sizes are shown even without packages.
+        assert_eq!(
+            plain(&table(&entries[2..])),
+            "package  v18.0.0 EOL\nsize     147 MB\nEOL end of life\n"
+        );
+
+        assert_eq!(
+            plain(&size_summary(&entries, Some(173 * MB))),
+            "
+3 versions, 599 MB · remove one: nvm uninstall <version>
+nvm download cache, 173 MB · clean: nvm cache clear
+"
+        );
+        // One version, no (or an empty) cache: nothing to add.
+        assert_eq!(size_summary(&entries[..1], None), "");
+        assert_eq!(size_summary(&entries[..1], Some(0)), "");
     }
 
     #[test]

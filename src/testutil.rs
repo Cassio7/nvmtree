@@ -35,6 +35,7 @@ pub fn entry(name: &str, label: Option<&'static str>, packages: Vec<GlobalPackag
         packages,
         node: None,
         eol: None,
+        size: None,
     }
 }
 

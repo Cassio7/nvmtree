@@ -93,6 +93,11 @@ struct ListArgs {
     #[arg(short, long)]
     table: bool,
 
+    /// Show how much disk space each version takes, global packages
+    /// included, and nvm's download cache.
+    #[arg(short, long)]
+    size: bool,
+
     /// Check the npm registry for updates and deprecated packages
     /// (sends package names and versions to the registry). Also checks Node
     /// releases and shows when each version reaches its end of life.
@@ -157,6 +162,16 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
         None => installed.clone(),
     };
 
+    let download_cache = if args.size {
+        // The cache is about the whole install, not a filtered view.
+        let cache = install
+            .download_cache()
+            .filter(|_| args.node_version.is_none());
+        measure(&mut entries, cache.as_deref())
+    } else {
+        None
+    };
+
     // The release index and the registry are independent: ask both at once.
     let (incomplete, node_plan) = if args.check_updates() {
         std::thread::scope(|s| {
@@ -196,6 +211,7 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
             args.check_updates(),
             incomplete,
             node_plan.as_ref().map(|(plan, reached)| (plan, *reached)),
+            download_cache,
         ));
     }
     let rendered = if args.table {
@@ -204,6 +220,9 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
         output::tree(&entries, args.check_updates())
     };
     anstream::print!("{rendered}");
+    if args.size {
+        anstream::print!("{}", output::size_summary(&entries, download_cache));
+    }
     if let Some((plan, reached)) = &node_plan {
         // New lines are about the whole install, not a filtered view.
         let new_lines = match args.node_version {
@@ -227,6 +246,20 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
         anstream::print!("{}", output::npx_summary(&cached));
     }
     Ok(())
+}
+
+/// Fills in the size of each entry's folder; returns the size of `cache`.
+fn measure(entries: &mut [nvm::Entry], cache: Option<&std::path::Path>) -> Option<u64> {
+    let dirs: Vec<&std::path::Path> = entries
+        .iter()
+        .map(|e| e.version.path.as_path())
+        .chain(cache)
+        .collect();
+    let mut sizes = disk::dir_sizes(&dirs).into_iter();
+    for (entry, size) in entries.iter_mut().zip(&mut sizes) {
+        entry.size = Some(size);
+    }
+    sizes.next()
 }
 
 fn npx(check_updates: bool, refresh: bool) -> Result<()> {

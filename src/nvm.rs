@@ -56,6 +56,8 @@ pub struct Entry {
     pub node: Option<crate::node::Status>,
     /// End of life of its release line, when known.
     pub eol: Option<crate::eol::Eol>,
+    /// Bytes its folder takes on disk, when measured (`--size`).
+    pub size: Option<u64>,
 }
 
 /// Which nvm implementation the installation belongs to.
@@ -252,6 +254,15 @@ impl Install {
         Ok(packages)
     }
 
+    /// Where nvm keeps the archives it downloaded (`nvm cache dir`), emptied
+    /// by `nvm cache clear`. nvm-windows doesn't keep them.
+    pub fn download_cache(&self) -> Option<PathBuf> {
+        match self.flavor {
+            Flavor::NvmSh => Some(self.root.join(".cache")),
+            Flavor::NvmWindows { .. } => None,
+        }
+    }
+
     /// Loads every installed version (newest first) with its global packages.
     /// Packages bundled with Node are dropped unless `include_bundled`.
     pub fn load_entries(&self, include_bundled: bool) -> Result<Vec<Entry>> {
@@ -277,6 +288,7 @@ impl Install {
                 label,
                 packages,
                 node: None,
+                size: None,
             });
         }
         Ok(entries)

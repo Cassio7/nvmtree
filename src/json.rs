@@ -128,6 +128,8 @@ struct Version<'a> {
     path: String,
     /// `null` when the date isn't known.
     eol: Option<EndOfLife>,
+    /// With `--size`: bytes its folder takes on disk, else `null`.
+    size_bytes: Option<u64>,
     /// With `-u`: newer release of this line, else `null`.
     node_update: Option<NodeUpdate<'a>>,
     /// With `-u`: newest installed version of the same line when this one
@@ -149,6 +151,9 @@ struct NodeReleases<'a> {
 pub struct List<'a> {
     schema_version: u32,
     nvm: Nvm,
+    /// With `--size` and no version filter: bytes taken by the archives nvm
+    /// downloaded (`nvm cache clear`). `null` on nvm-windows.
+    download_cache_bytes: Option<u64>,
     /// Whether the npm registry was asked (`-u`); when false, every
     /// package's `update` and `deprecated` are `null`.
     updates_checked: bool,
@@ -170,11 +175,13 @@ pub fn list<'a>(
     updates_checked: bool,
     registry_incomplete: bool,
     node: Option<(&'a Plan, bool)>,
+    download_cache_bytes: Option<u64>,
 ) -> List<'a> {
     let bare = |v: &'a str| v.trim_start_matches('v');
     List {
         schema_version: SCHEMA_VERSION,
         nvm: install.into(),
+        download_cache_bytes,
         updates_checked,
         registry_incomplete,
         node_releases: node
@@ -195,6 +202,7 @@ pub fn list<'a>(
                     date: eol.date,
                     reached: eol.reached,
                 }),
+                size_bytes: e.size,
                 node_update: match &e.node {
                     Some(Status::Update { to, security }) => Some(NodeUpdate {
                         version: bare(to),
@@ -406,6 +414,7 @@ mod tests {
             by: "v24.22.0".into(),
             missing: 0,
         });
+        entries[1].size = Some(2048);
         entries[1].eol = Some(crate::eol::Eol {
             date: "2028-04-30",
             reached: false,
@@ -422,10 +431,18 @@ mod tests {
             ..Plan::default()
         };
         assert_eq!(
-            to_value(&list(&install, &entries, true, false, Some((&plan, true)))),
+            to_value(&list(
+                &install,
+                &entries,
+                true,
+                false,
+                Some((&plan, true)),
+                Some(1024)
+            )),
             json!({
                 "schema_version": 1,
                 "nvm": {"kind": "nvm", "root": "/nvm"},
+                "download_cache_bytes": 1024,
                 "updates_checked": true,
                 "registry_incomplete": false,
                 "node_releases": {
@@ -438,6 +455,7 @@ mod tests {
                         "label": null,
                         "path": "/nvm/versions/node/v26.11.1",
                         "eol": null,
+                        "size_bytes": null,
                         "node_update": {"version": "26.13.0", "security": true},
                         "superseded_by": null,
                         "packages": [{
@@ -451,6 +469,7 @@ mod tests {
                         "label": "default",
                         "path": "/nvm/versions/node/v24.21.0",
                         "eol": {"date": "2028-04-30", "reached": false},
+                        "size_bytes": 2048,
                         "node_update": null,
                         "superseded_by": "24.22.0",
                         "packages": [{
@@ -463,17 +482,24 @@ mod tests {
             })
         );
         // Release list unreachable: no releases, flagged.
-        let doc = to_value(&list(&install, &entries, true, false, Some((&plan, false))));
+        let doc = to_value(&list(
+            &install,
+            &entries,
+            true,
+            false,
+            Some((&plan, false)),
+            None,
+        ));
         assert_eq!(doc["node_releases"], Value::Null);
         assert_eq!(doc["node_releases_unreachable"], true);
         // Not checked: nothing.
-        let doc = to_value(&list(&install, &[], false, false, None));
+        let doc = to_value(&list(&install, &[], false, false, None, None));
         assert_eq!(doc["node_releases"], Value::Null);
         assert_eq!(doc["node_releases_unreachable"], false);
 
         let windows = Install::nvm_windows(Path::new("/nope"), None);
         assert_eq!(
-            to_value(&list(&windows, &[], false, false, None))["nvm"]["kind"],
+            to_value(&list(&windows, &[], false, false, None, None))["nvm"]["kind"],
             "nvm-windows"
         );
     }
@@ -587,7 +613,8 @@ mod tests {
             None,
             vec![pkg("evil\u{1b}]0;x\u{7}", "1.0.0", &[], false)],
         )];
-        let text = serde_json::to_string(&list(&install, &entries, false, false, None)).unwrap();
+        let text =
+            serde_json::to_string(&list(&install, &entries, false, false, None, None)).unwrap();
         assert!(
             !text.contains('\u{1b}') && !text.contains('\u{7}'),
             "{text}"

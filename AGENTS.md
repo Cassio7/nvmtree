@@ -15,7 +15,7 @@ it lists every installed Node.js version and the global packages
 
 Commands:
 
-- `nvmtree [VERSION] [-t/--table] [-u/--updates] [--refresh]` (same as `nvmtree list`):
+- `nvmtree [VERSION] [-t/--table] [-s/--size] [-u/--updates] [--refresh]` (same as `nvmtree list`):
   versions + global packages as a tree (with each package's commands from `bin`,
   `(linked)` for `npm link`), or a package × version matrix. **Offline by
   default**; with `-u` (or `--refresh` = `-u` ignoring the cache) it also shows
@@ -32,6 +32,10 @@ Commands:
   (`EOL` in the table header), offline too: the dates are built in
   (`src/eol.rs`). Dates to come are only shown with `-u`, in the tree:
   `(EOL <date>)`, dim, or yellow within ~6 months.
+  `-s/--size` (offline) adds each version folder's size (a last `size` row in
+  the table) and a summary: total, and nvm-sh's download cache
+  (`$NVM_DIR/.cache`, hidden with a VERSION filter) with `nvm cache clear`.
+  Opt-in because it walks every file; the default view stays instant.
   `VERSION` filters: `24`, `22.9`, `v24.21.0`, `default`/`current`, `node`, or
   an nvm-sh alias like `lts/*`.
   `-u` also checks Node releases (`src/node.rs`): one update per release line
@@ -71,7 +75,8 @@ Commands:
   structs are the public format, with `schema_version` (`json::SCHEMA_VERSION`,
   now 1): bump it on breaking changes (renamed/removed fields, changed
   meaning); new fields are fine. Versions always have `eol` (`{date, reached}`,
-  also for future dates; `null` when unknown). With `-u`, versions get `node_update`
+  also for future dates; `null` when unknown). With `--size`, versions get
+  `size_bytes` and the document `download_cache_bytes`. With `-u`, versions get `node_update`
   (`{version, security}`) / `superseded_by`, packages `latest_needs_node`
   (`{version, engines_node, min_node}`), the document `node_releases`
   (`latest`, `latest_lts`, `lts_codename`) and `node_releases_unreachable`. `--json` conflicts with `diff --command-only`;
@@ -106,8 +111,8 @@ Commands:
   releases only (prereleases dropped), versions rebuilt from their numeric
   parts before going into commands. Cached 6 h in `node-releases.json` next
   to `registry.json` (keyed by URL), stale cache on failure.
-- Candidate next features: Homebrew tap, shell completions, `npx --json`, disk
-  usage per Node version, CONTRIBUTING.md + PR/issue templates.
+- Candidate next features: Homebrew tap, shell completions, `npx --json`,
+  CONTRIBUTING.md + PR/issue templates.
 
 ## Build & run
 
@@ -247,7 +252,7 @@ registry); `tempfile` for tests. `Cargo.lock` is committed (binary crate).
   nodejs/Release `schedule.json`; add a row when a new line is scheduled, lines
   not in it are never marked), `of(version, now)`
 - `src/disk.rs` — `dir_sizes` (parallel, each folder once; doesn't follow
-  symlinks; allocated blocks like `du` on Unix, file lengths on Windows), for `nvmtree npx`
+  symlinks; allocated blocks like `du` on Unix, file lengths on Windows), for `--size` and `nvmtree npx`
 - `src/online.rs` — shared by `node.rs` and `registry.rs`: HTTP `agent`, cache files
   (`cache_path`, `load_cache`, `save_cache`, `CACHE_TTL`)
 - `src/testutil.rs` — test-only builders (`pkg`, `version`, `entry`, `write`)
