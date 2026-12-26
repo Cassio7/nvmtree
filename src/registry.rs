@@ -467,60 +467,73 @@ pub fn http_fetcher() -> impl Fn(&str) -> Fetched + Sync {
             return Fetched::Failed;
         };
         match response.status().as_u16() {
-            200 => response
-                .body_mut()
-                .with_config()
-                .limit(VERSIONS_BODY_LIMIT)
-                .read_to_string()
-                .ok()
-                .and_then(|body| {
-                    if is_list {
-                        parse_versions(&body)
-                    } else {
-                        parse_manifest(&body)
-                    }
-                })
-                .map_or(Fetched::Failed, Fetched::Found),
+            200 => {
+                let body = response
+                    .body_mut()
+                    .with_config()
+                    .limit(VERSIONS_BODY_LIMIT)
+                    .reader();
+                let body = std::io::BufReader::new(body);
+                if is_list {
+                    parse_versions(body)
+                } else {
+                    parse_manifest(body)
+                }
+                .map_or(Fetched::Failed, Fetched::Found)
+            }
             404 => Fetched::Missing,
             _ => Fetched::Failed,
         }
     }
 }
 
-fn text(json: &serde_json::Value, key: &str) -> Option<String> {
-    json.get(key)
-        .and_then(|v| v.as_str())
+/// The manifest fields we read. Everything else is skipped while parsing:
+/// version lists are megabytes of JSON, too much to hold in memory.
+#[derive(Deserialize)]
+struct RawManifest {
+    #[serde(default)]
+    version: Lenient,
+    #[serde(default)]
+    deprecated: Lenient,
+    #[serde(default)]
+    engines: Lenient,
+}
+
+/// Any JSON value: old packages have odd types (`engines` as an array).
+type Lenient = serde_json::Value;
+
+#[derive(Deserialize)]
+struct RawVersions {
+    versions: HashMap<String, RawManifest>,
+}
+
+fn text(json: &Lenient) -> Option<String> {
+    json.as_str()
         .map(|s| crate::sanitize::printable(s).into_owned())
         .filter(|s| !s.is_empty())
 }
 
-/// `engines.node`; old packages sometimes have `engines` as an array.
-fn engines_node(json: &serde_json::Value) -> Option<String> {
-    json.get("engines").and_then(|e| text(e, "node"))
-}
-
-fn parse_manifest(body: &str) -> Option<Manifest> {
-    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+fn parse_manifest(body: impl std::io::Read) -> Option<Manifest> {
+    let raw: RawManifest = serde_json::from_reader(body).ok()?;
     Some(Manifest {
-        version: text(&json, "version"),
-        deprecated: text(&json, "deprecated"),
-        engines_node: engines_node(&json),
+        version: text(&raw.version),
+        deprecated: text(&raw.deprecated),
+        engines_node: raw.engines.get("node").and_then(text),
         versions: Vec::new(),
     })
 }
 
 /// A version list: stable, non-deprecated versions with their `engines.node`.
-fn parse_versions(body: &str) -> Option<Manifest> {
-    let json: serde_json::Value = serde_json::from_str(body).ok()?;
-    let versions = json
-        .get("versions")?
-        .as_object()?
-        .iter()
+fn parse_versions(body: impl std::io::Read) -> Option<Manifest> {
+    let raw: RawVersions = serde_json::from_reader(body).ok()?;
+    let versions = raw
+        .versions
+        .into_iter()
         .filter(|(v, _)| crate::nvm::parse_version(v).is_some() && is_safe_version(v))
-        .filter(|(_, m)| text(m, "deprecated").is_none())
-        .map(|(v, m)| Published {
-            version: v.clone(),
-            engines_node: engines_node(m),
+        .filter(|(_, m)| text(&m.deprecated).is_none())
+        .map(|(version, m)| Published {
+            version,
+            engines_node: m.engines.get("node").and_then(text),
         })
         .collect();
     Some(Manifest {
@@ -726,7 +739,7 @@ mod tests {
     #[test]
     fn parses_manifests() {
         assert_eq!(
-            parse_manifest(r#"{"version":"2.88.2","deprecated":"use fetch"}"#),
+            parse_manifest(r#"{"version":"2.88.2","deprecated":"use fetch"}"#.as_bytes()),
             Some(Manifest {
                 version: Some("2.88.2".into()),
                 deprecated: Some("use fetch".into()),
@@ -735,12 +748,12 @@ mod tests {
         );
         // Empty deprecation messages mean "un-deprecated".
         assert_eq!(
-            parse_manifest(r#"{"version":"1.0.0","deprecated":""}"#)
+            parse_manifest(r#"{"version":"1.0.0","deprecated":""}"#.as_bytes())
                 .unwrap()
                 .deprecated,
             None
         );
-        assert_eq!(parse_manifest("not json"), None);
+        assert_eq!(parse_manifest("not json".as_bytes()), None);
     }
 
     fn angular_registry(key: &str) -> Fetched {
@@ -946,7 +959,7 @@ mod tests {
             "2.0.0-rc.1":{},
             "1.2.0":{"deprecated":"broken"}
         }}"#;
-        let mut versions = parse_versions(body).unwrap().versions;
+        let mut versions = parse_versions(body.as_bytes()).unwrap().versions;
         versions.sort_by(|a, b| a.version.cmp(&b.version));
         assert_eq!(
             versions,
