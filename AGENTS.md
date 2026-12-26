@@ -247,7 +247,7 @@ registry); `tempfile` for tests. `Cargo.lock` is committed (binary crate).
   nodejs/Release `schedule.json`; add a row when a new line is scheduled, lines
   not in it are never marked), `of(version, now)`
 - `src/disk.rs` — `dir_sizes` (parallel, each folder once; doesn't follow
-  symlinks), for `nvmtree npx`
+  symlinks; allocated blocks like `du` on Unix, file lengths on Windows), for `nvmtree npx`
 - `src/online.rs` — shared by `node.rs` and `registry.rs`: HTTP `agent`, cache files
   (`cache_path`, `load_cache`, `save_cache`, `CACHE_TTL`)
 - `src/testutil.rs` — test-only builders (`pkg`, `version`, `entry`, `write`)

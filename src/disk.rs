@@ -39,7 +39,7 @@ pub fn dir_sizes(dirs: &[&Path]) -> Vec<u64> {
         .collect()
 }
 
-/// Total size in bytes of the files under `dir`. Symlinks aren't followed.
+/// Bytes the files under `dir` take on disk. Symlinks aren't followed.
 fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![dir.to_path_buf()];
@@ -56,11 +56,26 @@ fn dir_size(dir: &Path) -> u64 {
             if kind.is_dir() {
                 stack.push(entry.path());
             } else if let Ok(meta) = entry.metadata() {
-                total += meta.len();
+                total += allocated(&meta);
             }
         }
     }
     total
+}
+
+/// Bytes a file takes on disk, like `du`: whole blocks, which for the many
+/// tiny files of `node_modules` is far more than their length.
+#[cfg(unix)]
+fn allocated(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    // `st_blocks` is in 512-byte units whatever the filesystem's block size.
+    meta.blocks() * 512
+}
+
+/// The standard library doesn't tell the allocated size here: use the length.
+#[cfg(not(unix))]
+fn allocated(meta: &fs::Metadata) -> u64 {
+    meta.len()
 }
 
 #[cfg(test)]
@@ -69,12 +84,18 @@ mod tests {
     use crate::testutil::write;
     use tempfile::TempDir;
 
+    /// Writes a file and returns what it takes on this filesystem.
+    fn file(path: &Path, contents: &str) -> u64 {
+        write(path, contents);
+        allocated(&fs::metadata(path).unwrap())
+    }
+
     #[test]
     fn sums_file_sizes() {
         let tmp = TempDir::new().unwrap();
-        write(&tmp.path().join("a.txt"), "12345");
-        write(&tmp.path().join("sub/deeper/b.txt"), "123");
-        assert_eq!(dir_size(tmp.path()), 8);
+        let a = file(&tmp.path().join("a.txt"), "12345");
+        let b = file(&tmp.path().join("sub/deeper/b.txt"), &"x".repeat(20_000));
+        assert_eq!(dir_size(tmp.path()), a + b);
         assert_eq!(dir_size(&tmp.path().join("nope")), 0);
     }
 
@@ -86,10 +107,10 @@ mod tests {
             tmp.path().join("b"),
             tmp.path().join("nope"),
         );
-        write(&a.join("x.txt"), "12345");
-        write(&b.join("sub/y.txt"), "12");
+        let in_a = file(&a.join("x.txt"), "12345");
+        let in_b = file(&b.join("sub/y.txt"), &"x".repeat(20_000));
         let dirs = [b.as_path(), a.as_path(), missing.as_path(), b.as_path()];
-        assert_eq!(dir_sizes(&dirs), [2, 5, 0, 2]);
+        assert_eq!(dir_sizes(&dirs), [in_b, in_a, 0, in_b]);
         assert!(dir_sizes(&[]).is_empty());
     }
 }
