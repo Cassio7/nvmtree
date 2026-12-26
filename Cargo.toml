@@ -22,6 +22,8 @@ ureq = "3.4.2"
 tempfile = "3.27.0"
 
 [profile.release]
+# Size over speed: ~40% smaller, and the time goes into I/O anyway.
+opt-level = "z"
 strip = true
 lto = true
 codegen-units = 1
