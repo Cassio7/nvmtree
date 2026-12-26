@@ -1,5 +1,6 @@
 mod compare;
 mod engines;
+mod eol;
 mod json;
 mod node;
 mod npx;
@@ -92,7 +93,8 @@ struct ListArgs {
     table: bool,
 
     /// Check the npm registry for updates and deprecated packages
-    /// (sends package names and versions to the registry).
+    /// (sends package names and versions to the registry). Also checks Node
+    /// releases and shows when each version reaches its end of life.
     #[arg(short, long)]
     updates: bool,
 
@@ -198,7 +200,7 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
     let rendered = if args.table {
         output::table(&entries)
     } else {
-        output::tree(&entries)
+        output::tree(&entries, args.check_updates())
     };
     anstream::print!("{rendered}");
     if let Some((plan, reached)) = &node_plan {

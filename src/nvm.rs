@@ -54,6 +54,8 @@ pub struct Entry {
     pub packages: Vec<GlobalPackage>,
     /// Node update / superseded info, when checked (`-u`).
     pub node: Option<crate::node::Status>,
+    /// End of life of its release line, when known.
+    pub eol: Option<crate::eol::Eol>,
 }
 
 /// Which nvm implementation the installation belongs to.
@@ -257,6 +259,7 @@ impl Install {
         let marked = self
             .marked_version(&versions)
             .map(|(v, label)| (v.name.clone(), label));
+        let now = std::time::SystemTime::now();
         let mut entries = Vec::with_capacity(versions.len());
         for version in versions {
             let packages = self
@@ -269,6 +272,7 @@ impl Install {
                 .filter(|(name, _)| *name == version.name)
                 .map(|(_, label)| *label);
             entries.push(Entry {
+                eol: crate::eol::of(version.parts, now),
                 version,
                 label,
                 packages,

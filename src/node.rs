@@ -67,7 +67,7 @@ pub struct Plan {
 }
 
 /// Release line of a version: the major, or `0.minor` for pre-1.0 Node.
-fn line((major, minor, _): (u64, u64, u64)) -> (u64, u64) {
+pub fn line((major, minor, _): (u64, u64, u64)) -> (u64, u64) {
     if major == 0 { (0, minor) } else { (major, 0) }
 }
 

@@ -28,6 +28,10 @@ Commands:
   fetched to find the newest compatible one (`↑ 13.3.11`, command pins
   `@13.3.11`), and the line ends with `(⬆ 22.2.6 needs Node ≥22.22.3)` in
   magenta (the Node-update color; package updates are yellow). `--offline` is a hidden no-op kept for v0.1.3 compatibility.
+  Versions past their release line's end of life get `(EOL since <date>)`
+  (`EOL` in the table header), offline too: the dates are built in
+  (`src/eol.rs`). Dates to come are only shown with `-u`, in the tree:
+  `(EOL <date>)`, dim, or yellow within ~6 months.
   `VERSION` filters: `24`, `22.9`, `v24.21.0`, `default`/`current`, `node`, or
   an nvm-sh alias like `lts/*`.
   `-u` also checks Node releases (`src/node.rs`): one update per release line
@@ -66,7 +70,8 @@ Commands:
   stay on stderr (stdout empty). Offline unless `-u`. Dedicated `Serialize`
   structs are the public format, with `schema_version` (`json::SCHEMA_VERSION`,
   now 1): bump it on breaking changes (renamed/removed fields, changed
-  meaning); new fields are fine. With `-u`, versions get `node_update`
+  meaning); new fields are fine. Versions always have `eol` (`{date, reached}`,
+  also for future dates; `null` when unknown). With `-u`, versions get `node_update`
   (`{version, security}`) / `superseded_by`, packages `latest_needs_node`
   (`{version, engines_node, min_node}`), the document `node_releases`
   (`latest`, `latest_lts`, `lts_codename`) and `node_releases_unreachable`. `--json` conflicts with `diff --command-only`;
@@ -238,6 +243,9 @@ registry); `tempfile` for tests. `Cargo.lock` is committed (binary crate).
 - `src/node.rs` — Node release index: `releases` (fetch + cache, fetch fn
   as a parameter like the registry), `parse_index`, `plan` (per-line
   `Status::Update` / `Superseded`, `new_lines`); `output::node_summary` renders it
+- `src/eol.rs` — end-of-life date per release line (`SCHEDULE`, copied from
+  nodejs/Release `schedule.json`; add a row when a new line is scheduled, lines
+  not in it are never marked), `of(version, now)`
 - `src/online.rs` — shared by `node.rs` and `registry.rs`: HTTP `agent`, cache files
   (`cache_path`, `load_cache`, `save_cache`, `CACHE_TTL`)
 - `src/testutil.rs` — test-only builders (`pkg`, `version`, `entry`, `write`)

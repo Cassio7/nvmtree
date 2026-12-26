@@ -26,7 +26,7 @@ Usage
 -----
 
 ```bash
-nvmtree                  # every version and its global packages
+nvmtree                  # every version and its global packages, EOL versions marked
 nvmtree 24               # only matching versions
 nvmtree --table          # package × version matrix
 nvmtree -u               # also check for package and Node updates (online)

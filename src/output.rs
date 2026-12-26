@@ -112,14 +112,24 @@ fn needs_node_note(needs: &crate::registry::NeedsNode) -> String {
     format!("(⬆ {} needs Node {node})", needs.latest)
 }
 
-/// Each version followed by a tree of its packages.
-pub fn tree(entries: &[Entry]) -> String {
+/// Each version followed by a tree of its packages. Versions past their end
+/// of life are always marked; `upcoming_eol` also shows the dates to come.
+pub fn tree(entries: &[Entry], upcoming_eol: bool) -> String {
     let mut out = String::new();
     for (i, entry) in entries.iter().enumerate() {
         if i > 0 {
             out.push('\n');
         }
         out += &version_heading(entry);
+        if let Some(eol) = entry.eol.filter(|eol| eol.reached || upcoming_eol) {
+            let (style, since) = match (eol.reached, eol.soon) {
+                (true, _) => (MISSING, "since "),
+                (false, true) => (WARN, ""),
+                (false, false) => (DIM, ""),
+            };
+            let note = format!("(EOL {since}{})", eol.date);
+            out += &format!("  {}", styled(style, &note));
+        }
         match node_marker(entry, entries) {
             NodeMarker::Update { to, security } => {
                 out += &format!("  {}", styled(NODE_UPDATE, &format!("↑ {to}")));
@@ -174,6 +184,11 @@ fn branches(rows: Vec<(&GlobalPackage, Vec<(Style, String)>)>) -> String {
     out
 }
 
+/// The entry's end of life, if its release line is past it.
+fn reached_eol(entry: &Entry) -> Option<crate::eol::Eol> {
+    entry.eol.filter(|eol| eol.reached)
+}
+
 /// A matrix: one row per package, one column per Node version.
 pub fn table(entries: &[Entry]) -> String {
     let names: BTreeSet<&str> = entries
@@ -184,14 +199,18 @@ pub fn table(entries: &[Entry]) -> String {
         return styled(DIM, "(no global packages)") + "\n";
     }
 
-    // Plain-text header labels; the marked version gets a `*`, a newer Node
-    // release (or a newer installed patch that isn't shown) a `↑`.
+    // Plain-text header labels; the marked version gets a `*`, one past its
+    // end of life `EOL`, a newer Node release (or a newer installed patch
+    // that isn't shown) a `↑`.
     let headers: Vec<String> = entries
         .iter()
         .map(|e| {
             let mut header = e.version.name.clone();
             if e.label.is_some() {
                 header.push('*');
+            }
+            if reached_eol(e).is_some() {
+                header.push_str(" EOL");
             }
             if node_marker(e, entries) != NodeMarker::None {
                 header.push_str(" ↑");
@@ -262,6 +281,9 @@ pub fn table(entries: &[Entry]) -> String {
     let mut legend = Vec::new();
     if let Some(label) = entries.iter().find_map(|e| e.label) {
         legend.push(format!("* {label}"));
+    }
+    if entries.iter().any(|e| reached_eol(e).is_some()) {
+        legend.push("EOL end of life".to_string());
     }
     if packages().any(|p| p.registry.update.is_some())
         || entries
@@ -891,7 +913,7 @@ mod tests {
     #[test]
     fn renders_tree() {
         assert_eq!(
-            plain(&tree(&sample())),
+            plain(&tree(&sample(), false)),
             "\
 v26.1.0
   └─ typescript  5.9.2  → tsc, tsserver
@@ -927,7 +949,7 @@ v18.0.0
         });
         let entries = &entries[..1];
         assert_eq!(
-            plain(&tree(entries)),
+            plain(&tree(entries, false)),
             "\
 v26.1.0
   └─ typescript  5.9.2  ↑ 5.9.9  → tsc, tsserver  (⬆ 7.0.2 needs Node ≥27.0.0)
@@ -943,7 +965,7 @@ v26.1.0
     fn renders_tree_with_registry_info() {
         let entries = sample_with_registry();
         assert_eq!(
-            plain(&tree(&entries[1..2])),
+            plain(&tree(&entries[1..2], false)),
             "\
 v24.2.0 (default)
   ├─ @shopify/cli  3.80.0  ↑ 4.9.3                        → shopify
@@ -1003,7 +1025,7 @@ v24.2.0 (default)
     #[test]
     fn renders_node_updates_once_per_line() {
         let entries = sample_with_node_updates();
-        let out = plain(&tree(&entries));
+        let out = plain(&tree(&entries, false));
         assert!(
             out.starts_with("v24.22.1  ↑ v24.22.2 (security)\n"),
             "{out}"
@@ -1013,7 +1035,7 @@ v24.2.0 (default)
         assert!(out.contains("\nv24.21.0 (default)\n"), "{out}");
         // Filtered to an old patch: just a bare arrow.
         assert_eq!(
-            plain(&tree(&entries[1..2])).lines().next(),
+            plain(&tree(&entries[1..2], false)).lines().next(),
             Some("v24.22.0  ↑")
         );
 
@@ -1023,6 +1045,58 @@ v24.2.0 (default)
             "{out}"
         );
         assert!(out.contains("↑ update available"), "{out}");
+    }
+
+    #[test]
+    fn marks_versions_past_end_of_life() {
+        let mut entries = sample();
+        let eol = |date, reached| {
+            Some(crate::eol::Eol {
+                date,
+                reached,
+                soon: reached,
+            })
+        };
+        // An end of life still to come is only shown when asked.
+        entries[0].eol = eol("2029-04-30", false);
+        entries[1].eol = eol("2028-04-30", true);
+        entries[1].node = Some(Status::Update {
+            to: "v24.2.1".into(),
+            security: false,
+        });
+        entries[2].eol = eol("2025-04-30", true);
+
+        let out = plain(&tree(&entries, false));
+        assert!(out.starts_with("v26.1.0\n"), "{out}");
+        assert!(
+            out.contains("\nv24.2.0 (default)  (EOL since 2028-04-30)  ↑ v24.2.1\n"),
+            "{out}"
+        );
+        assert!(out.contains("\nv18.0.0  (EOL since 2025-04-30)\n"), "{out}");
+
+        let first_line = |entries: &[Entry]| {
+            let out = tree(entries, true);
+            out.lines().next().unwrap().to_string()
+        };
+        let line = first_line(&entries);
+        assert_eq!(plain(&line), "v26.1.0  (EOL 2029-04-30)");
+        assert!(line.ends_with(&styled(DIM, "(EOL 2029-04-30)")), "{line}");
+        // Within months: it stands out.
+        let mut ending = entries[..1].to_vec();
+        ending[0].eol.as_mut().unwrap().soon = true;
+        let line = first_line(&ending);
+        assert!(line.ends_with(&styled(WARN, "(EOL 2029-04-30)")), "{line}");
+        assert!(plain(&tree(&entries, true)).contains("(EOL since 2025-04-30)"));
+
+        let out = plain(&table(&entries));
+        assert!(
+            out.starts_with("package       v26.1.0  v24.2.0* EOL ↑  v18.0.0 EOL\n"),
+            "{out}"
+        );
+        assert!(
+            out.ends_with("* default   EOL end of life   ↑ update available\n"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1277,7 +1351,7 @@ npx cache (~/.npm/_npx, shared by all Node versions)
 
     #[test]
     fn output_is_styled() {
-        let out = tree(&sample());
+        let out = tree(&sample(), false);
         assert!(out.contains(&styled(MARK, "(default)")));
         assert!(out.contains(&styled(WARN, "(linked)")));
     }

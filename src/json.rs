@@ -112,11 +112,22 @@ struct NodeUpdate<'a> {
     security: bool,
 }
 
+/// End of life of a version's release line. Known offline.
+#[derive(Serialize)]
+struct EndOfLife {
+    /// `YYYY-MM-DD`; may be in the future.
+    date: &'static str,
+    /// That day has come: no more fixes, security ones included.
+    reached: bool,
+}
+
 #[derive(Serialize)]
 struct Version<'a> {
     version: &'a str,
     label: Option<&'static str>,
     path: String,
+    /// `null` when the date isn't known.
+    eol: Option<EndOfLife>,
     /// With `-u`: newer release of this line, else `null`.
     node_update: Option<NodeUpdate<'a>>,
     /// With `-u`: newest installed version of the same line when this one
@@ -180,6 +191,10 @@ pub fn list<'a>(
                 version: node_version(e),
                 label: e.label,
                 path: path_string(&e.version.path),
+                eol: e.eol.map(|eol| EndOfLife {
+                    date: eol.date,
+                    reached: eol.reached,
+                }),
                 node_update: match &e.node {
                     Some(Status::Update { to, security }) => Some(NodeUpdate {
                         version: bare(to),
@@ -391,6 +406,11 @@ mod tests {
             by: "v24.22.0".into(),
             missing: 0,
         });
+        entries[1].eol = Some(crate::eol::Eol {
+            date: "2028-04-30",
+            reached: false,
+            soon: false,
+        });
         let release = |version: &str, lts: Option<&str>| crate::node::Release {
             version: version.into(),
             lts: lts.map(str::to_string),
@@ -417,6 +437,7 @@ mod tests {
                         "version": "26.11.1",
                         "label": null,
                         "path": "/nvm/versions/node/v26.11.1",
+                        "eol": null,
                         "node_update": {"version": "26.13.0", "security": true},
                         "superseded_by": null,
                         "packages": [{
@@ -429,6 +450,7 @@ mod tests {
                         "version": "24.21.0",
                         "label": "default",
                         "path": "/nvm/versions/node/v24.21.0",
+                        "eol": {"date": "2028-04-30", "reached": false},
                         "node_update": null,
                         "superseded_by": "24.22.0",
                         "packages": [{
