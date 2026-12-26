@@ -1,4 +1,5 @@
 mod compare;
+mod disk;
 mod engines;
 mod eol;
 mod json;
@@ -234,7 +235,7 @@ fn npx(check_updates: bool, refresh: bool) -> Result<()> {
     let incomplete =
         check_updates && check_registry(cached.iter_mut().map(|p| (&mut p.package, None)), refresh);
     let dirs: Vec<&std::path::Path> = cached.iter().map(|p| p.dir.as_path()).collect();
-    let sizes = npx::dir_sizes(&dirs);
+    let sizes = disk::dir_sizes(&dirs);
     anstream::print!(
         "{}",
         output::npx_list(&cached, &sizes, &tilde(&dir), SystemTime::now())
