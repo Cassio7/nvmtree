@@ -4,9 +4,12 @@ mod json;
 mod node;
 mod npx;
 mod nvm;
+mod online;
 mod output;
 mod registry;
 mod sanitize;
+#[cfg(test)]
+mod testutil;
 
 use std::time::SystemTime;
 
@@ -158,7 +161,7 @@ fn list(install: &nvm::Install, args: &ListArgs, all: bool, json: bool) -> Resul
                 node::releases(
                     &node::index_url(install),
                     node::default_cache_path().as_deref(),
-                    registry::CACHE_TTL,
+                    online::CACHE_TTL,
                     args.refresh,
                     node::http_fetch,
                 )
@@ -273,7 +276,7 @@ fn check_registry<'a>(
     let lookup = registry::lookup(
         &packages,
         registry::default_cache_path().as_deref(),
-        registry::CACHE_TTL,
+        online::CACHE_TTL,
         refresh,
         registry::http_fetcher(),
     );

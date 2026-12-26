@@ -37,6 +37,11 @@ fn styled(style: Style, text: &str) -> String {
     format!("{style}{}{style:#}", printable(text))
 }
 
+/// `1 package`, `2 packages`.
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 fn version_cell(version: Option<&str>) -> (Style, &str) {
     match version {
         Some(v) => (VERSION, v),
@@ -138,23 +143,32 @@ pub fn tree(entries: &[Entry]) -> String {
             continue;
         }
 
-        let rows: Vec<Vec<(Style, String)>> = packages.iter().map(package_cells).collect();
-        let widths: Vec<usize> = (0..rows[0].len())
-            .map(|col| {
-                rows.iter()
-                    .map(|r| r[col].1.chars().count())
-                    .max()
-                    .unwrap_or(0)
-            })
-            .collect();
-        for (j, (pkg, row)) in packages.iter().zip(&rows).enumerate() {
-            let last = j + 1 == packages.len();
-            let branch = if last { "└─" } else { "├─" };
-            let _ = writeln!(out, "  {} {}", styled(DIM, branch), columns(row, &widths));
-            if let Some(message) = &pkg.registry.deprecated {
-                let stem = if last { " " } else { "│" };
-                let _ = writeln!(out, "  {}    {}", styled(DIM, stem), styled(DIM, message));
-            }
+        let rows = packages.iter().map(|p| (p, package_cells(p))).collect();
+        out += &branches(rows);
+    }
+    out
+}
+
+/// Packages as aligned tree branches, each followed by its deprecation
+/// message if it has one.
+fn branches(rows: Vec<(&GlobalPackage, Vec<(Style, String)>)>) -> String {
+    let mut out = String::new();
+    let cols = rows.first().map_or(0, |(_, cells)| cells.len());
+    let widths: Vec<usize> = (0..cols)
+        .map(|col| {
+            rows.iter()
+                .map(|(_, cells)| cells[col].1.chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    for (i, (pkg, cells)) in rows.iter().enumerate() {
+        let last = i + 1 == rows.len();
+        let branch = if last { "└─" } else { "├─" };
+        let _ = writeln!(out, "  {} {}", styled(DIM, branch), columns(cells, &widths));
+        if let Some(message) = &pkg.registry.deprecated {
+            let stem = if last { " " } else { "│" };
+            let _ = writeln!(out, "  {}    {}", styled(DIM, stem), styled(DIM, message));
         }
     }
     out
@@ -307,7 +321,6 @@ pub fn node_summary(
     unreachable: bool,
 ) -> String {
     let mut out = String::new();
-    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     let command = |line: &str| format!("  {}\n", styled(MARK, line));
     let comment = |text: &str| format!("  {}", styled(DIM, &format!("# {text}")));
 
@@ -371,14 +384,7 @@ pub fn node_summary(
         let _ = writeln!(
             out,
             "\n{} of a line with a newer patch installed. To remove:",
-            styled(
-                DIM,
-                &if superseded.len() == 1 {
-                    "1 older version".to_string()
-                } else {
-                    format!("{} older versions", superseded.len())
-                }
-            )
+            styled(DIM, &plural(superseded.len(), "older version"))
         );
         for (entry, by, missing) in superseded {
             let old = plain_version(entry.version.parts);
@@ -458,7 +464,6 @@ pub fn registry_summary(entries: &[Entry], flavor: &Flavor, incomplete: bool) ->
         })
         .collect();
 
-    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     if updates > 0 {
         let _ = writeln!(
             out,
@@ -555,9 +560,8 @@ pub fn diff(
 
     if d.only_from.is_empty() && d.only_to.is_empty() && d.changed.is_empty() {
         out += &format!(
-            "\nNo differences ({} identical package{}).\n",
-            d.same,
-            if d.same == 1 { "" } else { "s" }
+            "\nNo differences ({}).\n",
+            plural(d.same, "identical package")
         );
         return out;
     }
@@ -592,11 +596,7 @@ pub fn diff(
             "\n{}",
             styled(
                 DIM,
-                &format!(
-                    "{} identical package{} not shown.",
-                    d.same,
-                    if d.same == 1 { "" } else { "s" }
-                )
+                &format!("{} not shown.", plural(d.same, "identical package"))
             )
         );
     }
@@ -660,30 +660,19 @@ pub fn found(found: &[Found]) -> String {
         }
         out.push('\n');
 
-        let headings: Vec<String> = f
-            .installed
-            .iter()
-            .map(|(e, _)| version_heading(e))
-            .collect();
-        let width = f
-            .installed
-            .iter()
-            .map(|(e, _)| {
-                let label = e.label.map_or(0, |l| l.len() + 3);
-                e.version.name.chars().count() + label
-            })
-            .max()
-            .unwrap_or(0);
-        for ((entry, pkg), heading) in f.installed.iter().zip(&headings) {
-            let visible =
-                entry.version.name.chars().count() + entry.label.map_or(0, |l| l.len() + 3);
+        // Printed width of a version heading: `v24.2.0 (default)`.
+        let heading_width =
+            |e: &Entry| e.version.name.chars().count() + e.label.map_or(0, |l| l.len() + 3);
+        let width = f.installed.iter().map(|(e, _)| heading_width(e)).max();
+        for (entry, pkg) in &f.installed {
             let (style, version) = version_cell(pkg.version.as_deref());
             let _ = write!(
                 out,
-                "  {heading}{:pad$}  {}",
+                "  {}{:pad$}  {}",
+                version_heading(entry),
                 "",
                 styled(style, version),
-                pad = width - visible
+                pad = width.unwrap_or(0) - heading_width(entry)
             );
             if pkg.linked {
                 out += &format!("  {}", styled(WARN, "(linked)"));
@@ -727,7 +716,7 @@ pub fn ago(secs: u64) -> String {
         2_592_000..31_536_000 => (secs / 2_592_000, "month"),
         _ => (secs / 31_536_000, "year"),
     };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+    format!("{} ago", plural(n as usize, unit))
 }
 
 fn used_ago(pkg: &NpxPackage, now: SystemTime) -> String {
@@ -774,7 +763,7 @@ pub fn npx_list(packages: &[NpxPackage], sizes: &[u64], location: &str, now: Sys
         return out;
     }
 
-    let rows: Vec<Vec<(Style, String)>> = packages
+    let rows = packages
         .iter()
         .zip(sizes)
         .map(|(p, &size)| {
@@ -785,26 +774,10 @@ pub fn npx_list(packages: &[NpxPackage], sizes: &[u64], location: &str, now: Sys
             cells.push((DIM, human_size(size)));
             cells.push((DIM, used_ago(p, now)));
             cells.push(bins);
-            cells
+            (&p.package, cells)
         })
         .collect();
-    let widths: Vec<usize> = (0..rows[0].len())
-        .map(|col| {
-            rows.iter()
-                .map(|r| r[col].1.chars().count())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    for (j, (p, row)) in packages.iter().zip(&rows).enumerate() {
-        let last = j + 1 == packages.len();
-        let branch = if last { "└─" } else { "├─" };
-        let _ = writeln!(out, "  {} {}", styled(DIM, branch), columns(row, &widths));
-        if let Some(message) = &p.package.registry.deprecated {
-            let stem = if last { " " } else { "│" };
-            let _ = writeln!(out, "  {}    {}", styled(DIM, stem), styled(DIM, message));
-        }
-    }
+    out += &branches(rows);
 
     // Several packages can share one cache folder: count each folder once.
     let mut seen = Vec::new();
@@ -818,15 +791,14 @@ pub fn npx_list(packages: &[NpxPackage], sizes: &[u64], location: &str, now: Sys
         })
         .map(|(_, &s)| s)
         .sum();
-    let count = packages.len();
     let _ = writeln!(
         out,
         "\n{} {}",
         styled(
             Style::new(),
             &format!(
-                "{count} package{}, {}",
-                if count == 1 { "" } else { "s" },
+                "{}, {}",
+                plural(packages.len(), "package"),
                 human_size(total)
             )
         ),
@@ -884,31 +856,8 @@ pub fn npx_found(matches: &[&NpxPackage], installed_globally: bool, now: SystemT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nvm::{GlobalPackage, NodeVersion};
+    use crate::testutil::{entry, pkg};
     use std::path::PathBuf;
-
-    fn pkg(name: &str, version: Option<&str>, bins: &[&str], linked: bool) -> GlobalPackage {
-        GlobalPackage {
-            name: name.to_string(),
-            version: version.map(str::to_string),
-            linked,
-            bins: bins.iter().map(|b| b.to_string()).collect(),
-            ..Default::default()
-        }
-    }
-
-    fn entry(name: &str, label: Option<&'static str>, packages: Vec<GlobalPackage>) -> Entry {
-        Entry {
-            version: NodeVersion {
-                name: name.to_string(),
-                parts: crate::nvm::parse_version(name).unwrap(),
-                path: PathBuf::new(),
-            },
-            label,
-            packages,
-            node: None,
-        }
-    }
 
     fn sample() -> Vec<Entry> {
         vec![

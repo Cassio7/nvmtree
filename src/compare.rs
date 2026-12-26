@@ -108,7 +108,7 @@ pub fn find<'a>(entries: &'a [Entry], query: &str) -> Vec<Found<'a>> {
             .flat_map(|e| e.packages.iter().map(move |p| (e, p)))
     };
     let matching: BTreeSet<&str> = all_packages()
-        .filter(|(_, p)| p.name == query || p.bins.iter().any(|b| b == query))
+        .filter(|(_, p)| p.matches(query))
         .map(|(_, p)| p.name.as_str())
         .collect();
 
@@ -159,34 +159,7 @@ pub fn suggestions<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn pkg(name: &str, version: &str, bins: &[&str], linked: bool) -> GlobalPackage {
-        GlobalPackage {
-            name: name.to_string(),
-            version: Some(version.to_string()),
-            linked,
-            bins: bins.iter().map(|b| b.to_string()).collect(),
-            ..Default::default()
-        }
-    }
-
-    fn version(name: &str) -> NodeVersion {
-        NodeVersion {
-            name: name.to_string(),
-            parts: crate::nvm::parse_version(name).unwrap(),
-            path: PathBuf::new(),
-        }
-    }
-
-    fn entry(name: &str, packages: Vec<GlobalPackage>) -> Entry {
-        Entry {
-            version: version(name),
-            label: None,
-            packages,
-            node: None,
-        }
-    }
+    use crate::testutil::{entry, pkg, version};
 
     fn names<'a>(packages: &[&'a GlobalPackage]) -> Vec<&'a str> {
         packages.iter().map(|p| p.name.as_str()).collect()
@@ -280,12 +253,17 @@ mod tests {
     #[test]
     fn finds_by_name_or_command() {
         let entries = [
-            entry("v26.0.0", vec![pkg("typescript", "7.0.2", &["tsc"], false)]),
+            entry(
+                "v26.0.0",
+                None,
+                vec![pkg("typescript", "7.0.2", &["tsc"], false)],
+            ),
             entry(
                 "v24.0.0",
+                None,
                 vec![pkg("typescript", "5.9.0", &["tsc", "tsserver"], false)],
             ),
-            entry("v22.0.0", vec![pkg("yoinks", "0.3.1", &[], false)]),
+            entry("v22.0.0", None, vec![pkg("yoinks", "0.3.1", &[], false)]),
         ];
 
         for query in ["typescript", "tsc", "tsserver"] {

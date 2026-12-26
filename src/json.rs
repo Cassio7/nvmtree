@@ -361,33 +361,10 @@ pub fn print(doc: &impl Serialize) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nvm::NodeVersion;
+    use crate::testutil::{entry, pkg};
     use serde_json::{Value, json};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
-
-    fn pkg(name: &str, version: &str, bins: &[&str], linked: bool) -> GlobalPackage {
-        GlobalPackage {
-            name: name.to_string(),
-            version: Some(version.to_string()),
-            linked,
-            bins: bins.iter().map(|b| b.to_string()).collect(),
-            ..Default::default()
-        }
-    }
-
-    fn entry(name: &str, label: Option<&'static str>, packages: Vec<GlobalPackage>) -> Entry {
-        Entry {
-            version: NodeVersion {
-                name: name.to_string(),
-                parts: crate::nvm::parse_version(name).unwrap(),
-                path: PathBuf::from(format!("/nvm/versions/node/{name}")),
-            },
-            label,
-            packages,
-            node: None,
-        }
-    }
 
     fn to_value(doc: &impl Serialize) -> Value {
         serde_json::to_value(doc).unwrap()

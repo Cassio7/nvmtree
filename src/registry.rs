@@ -4,17 +4,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Condvar, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::{fs, thread};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::online;
 use crate::sanitize::{is_safe_package_name, is_safe_version};
 
-/// How long a registry answer is reused before asking again.
-pub const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Older cache entries are dropped, even as an offline fallback.
 const CACHE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -137,12 +136,8 @@ pub fn lookup(
     refresh: bool,
     fetch: impl Fn(&str) -> Fetched + Sync,
 ) -> Lookup {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut cache: Cache = cache_path
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+    let now = online::unix_now();
+    let mut cache = online::load_cache(cache_path)
         .filter(|c: &Cache| c.format == CACHE_FORMAT)
         .unwrap_or_default();
     cache.format = CACHE_FORMAT;
@@ -152,7 +147,7 @@ pub fn lookup(
     let cached_keys = cache.entries.len();
     cache
         .entries
-        .retain(|_, e| now.saturating_sub(e.fetched_at) < CACHE_MAX_AGE.as_secs());
+        .retain(|_, e| online::is_younger(e.fetched_at, now, CACHE_MAX_AGE));
     let pruned = cache.entries.len() != cached_keys;
 
     // Names and versions end up in request URLs; skip anything that isn't a
@@ -179,7 +174,7 @@ pub fn lookup(
                 && cache
                     .entries
                     .get(key)
-                    .is_some_and(|e| now.saturating_sub(e.fetched_at) < ttl.as_secs())
+                    .is_some_and(|e| online::is_younger(e.fetched_at, now, ttl))
         };
         let cached = |key: &str| cache.entries.get(key).and_then(|e| e.manifest.as_ref());
 
@@ -235,7 +230,7 @@ pub fn lookup(
     let changed = store(&mut cache, fetched, now, &mut failed) || pruned;
 
     if changed && let Some(path) = cache_path {
-        save_cache(path, &cache);
+        online::save_cache(path, &cache);
     }
 
     let manifest = |key: &str| cache.entries.get(key).and_then(|e| e.manifest.as_ref());
@@ -399,37 +394,8 @@ fn fetch_all(
     queue.into_inner().unwrap().results
 }
 
-/// Writes the cache atomically; failures are ignored (the cache is optional).
-fn save_cache(path: &Path, cache: &Cache) {
-    let Some(dir) = path.parent() else { return };
-    let Ok(json) = serde_json::to_string(cache) else {
-        return;
-    };
-    let tmp = path.with_extension("json.tmp");
-    let _ = fs::create_dir_all(dir)
-        .and_then(|_| fs::write(&tmp, json))
-        .and_then(|_| fs::rename(&tmp, path));
-}
-
-/// `~/Library/Caches/nvmtree/registry.json` (macOS),
-/// `%LOCALAPPDATA%\nvmtree\cache\registry.json` (Windows),
-/// `$XDG_CACHE_HOME/nvmtree/registry.json` or `~/.cache/nvmtree/registry.json` (Linux).
-pub fn default_cache_path() -> Option<PathBuf> {
-    let env = |key| {
-        std::env::var_os(key)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let dir = if cfg!(windows) {
-        env("LOCALAPPDATA")?.join("nvmtree").join("cache")
-    } else if cfg!(target_os = "macos") {
-        env("HOME")?.join("Library/Caches/nvmtree")
-    } else {
-        env("XDG_CACHE_HOME")
-            .or_else(|| env("HOME").map(|h| h.join(".cache")))?
-            .join("nvmtree")
-    };
-    Some(dir.join("registry.json"))
+pub fn default_cache_path() -> Option<std::path::PathBuf> {
+    online::cache_path("registry.json")
 }
 
 /// Fetches manifests (`name/version` keys) and abbreviated version lists
@@ -441,15 +407,10 @@ pub fn http_fetcher() -> impl Fn(&str) -> Fetched + Sync {
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
         .unwrap_or_else(|| "https://registry.npmjs.org".to_string());
     let base = base.trim_end_matches('/').to_string();
-    let agent = |timeout| -> ureq::Agent {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false)
-            .user_agent(concat!("nvmtree/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into()
-    };
-    let (manifests, lists) = (agent(REQUEST_TIMEOUT), agent(VERSIONS_TIMEOUT));
+    let (manifests, lists) = (
+        online::agent(REQUEST_TIMEOUT),
+        online::agent(VERSIONS_TIMEOUT),
+    );
 
     move |key| {
         let is_list = !key.contains('/');
@@ -562,6 +523,8 @@ pub fn is_newer(candidate: &str, installed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::online::CACHE_TTL;
+    use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
@@ -663,10 +626,7 @@ mod tests {
     fn prunes_entries_older_than_max_age() {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("registry.json");
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = online::unix_now();
         let entry = |age: Duration| CacheEntry {
             manifest: Some(Manifest::default()),
             fetched_at: now - age.as_secs(),
@@ -681,7 +641,7 @@ mod tests {
                 ("kept-as-fallback/1.0.0".into(), entry(CACHE_MAX_AGE - day)),
             ]),
         };
-        save_cache(&path, &cache);
+        online::save_cache(&path, &cache);
 
         // Everything asked for is fresh: no requests, but the file is rewritten.
         let packages = pkgs(&[("yoinks", "0.3.1")]);

@@ -8,13 +8,13 @@
 //! versions of a line are "superseded" by the newest one.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::nvm::{Entry, Install, parse_version};
+use crate::online;
 use crate::sanitize::printable;
 
 pub const DEFAULT_MIRROR: &str = "https://nodejs.org/dist";
@@ -186,16 +186,12 @@ pub fn releases(
     refresh: bool,
     fetch: impl FnOnce(&str) -> Option<String>,
 ) -> Option<Vec<Release>> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let cached: Option<Cache> = cache_path
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .filter(|c: &Cache| c.url == url && !c.releases.is_empty());
+    let now = online::unix_now();
+    let cached =
+        online::load_cache(cache_path).filter(|c: &Cache| c.url == url && !c.releases.is_empty());
     if let Some(cache) = &cached
         && !refresh
-        && now.saturating_sub(cache.fetched_at) < ttl.as_secs()
+        && online::is_younger(cache.fetched_at, now, ttl)
     {
         return cached.map(|c| c.releases);
     }
@@ -203,7 +199,7 @@ pub fn releases(
     match fetch(url).as_deref().and_then(parse_index) {
         Some(releases) if !releases.is_empty() => {
             if let Some(path) = cache_path {
-                save_cache(
+                online::save_cache(
                     path,
                     &Cache {
                         url: url.to_string(),
@@ -219,36 +215,13 @@ pub fn releases(
     }
 }
 
-/// Writes the cache atomically; failures are ignored (the cache is optional).
-fn save_cache(path: &Path, cache: &Cache) {
-    let Some(dir) = path.parent() else { return };
-    let Ok(json) = serde_json::to_string(cache) else {
-        return;
-    };
-    let tmp = path.with_extension("json.tmp");
-    let _ = fs::create_dir_all(dir)
-        .and_then(|_| fs::write(&tmp, json))
-        .and_then(|_| fs::rename(&tmp, path));
-}
-
-/// `node-releases.json` next to the registry cache.
 pub fn default_cache_path() -> Option<std::path::PathBuf> {
-    Some(
-        crate::registry::default_cache_path()?
-            .parent()?
-            .join("node-releases.json"),
-    )
+    online::cache_path("node-releases.json")
 }
 
 /// Downloads `url`; `None` on any error or non-200 answer.
 pub fn http_fetch(url: &str) -> Option<String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .http_status_as_error(false)
-        .user_agent(concat!("nvmtree/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
-    let mut response = agent
+    let mut response = online::agent(REQUEST_TIMEOUT)
         .get(url)
         .header("Accept", "application/json")
         .call()
@@ -267,7 +240,7 @@ pub fn http_fetch(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nvm::{GlobalPackage, NodeVersion};
+    use crate::testutil;
     use std::cell::Cell;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -286,25 +259,12 @@ mod tests {
         {"lts":false}
     ]"#;
 
-    fn pkg(name: &str) -> GlobalPackage {
-        GlobalPackage {
-            name: name.to_string(),
-            version: Some("1.0.0".to_string()),
-            ..GlobalPackage::default()
-        }
-    }
-
     fn entry(name: &str, packages: &[&str]) -> Entry {
-        Entry {
-            version: NodeVersion {
-                name: name.to_string(),
-                parts: parse_version(name).unwrap(),
-                path: PathBuf::from(name),
-            },
-            label: None,
-            packages: packages.iter().map(|p| pkg(p)).collect(),
-            node: None,
-        }
+        let packages = packages
+            .iter()
+            .map(|p| testutil::pkg(p, "1.0.0", &[], false))
+            .collect();
+        testutil::entry(name, None, packages)
     }
 
     fn release(version: &str, lts: Option<&str>) -> Release {

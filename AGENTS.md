@@ -234,6 +234,9 @@ registry); `tempfile` for tests. `Cargo.lock` is committed (binary crate).
 - `src/node.rs` — Node release index: `releases` (fetch + cache, fetch fn
   as a parameter like the registry), `parse_index`, `plan` (per-line
   `Status::Update` / `Superseded`, `new_lines`); `output::node_summary` renders it
+- `src/online.rs` — shared by `node.rs` and `registry.rs`: HTTP `agent`, cache files
+  (`cache_path`, `load_cache`, `save_cache`, `CACHE_TTL`)
+- `src/testutil.rs` — test-only builders (`pkg`, `version`, `entry`, `write`)
 - `src/engines.rs` — `satisfies` / `min_newer` for `engines.node` ranges (pure)
 - `src/registry.rs` — npm registry lookups + cache (`CACHE_FORMAT` bumps invalidate old caches); `lookup` takes the fetch
   function as a parameter so tests use a fake registry (no network in tests)

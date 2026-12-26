@@ -38,6 +38,13 @@ pub struct GlobalPackage {
     pub registry: crate::registry::Info,
 }
 
+impl GlobalPackage {
+    /// Whether `query` is the package's name or one of its commands.
+    pub fn matches(&self, query: &str) -> bool {
+        self.name == query || self.bins.iter().any(|b| b == query)
+    }
+}
+
 /// One Node version with its global packages.
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -142,7 +149,6 @@ impl Install {
         }
     }
 
-    /// Lists installed Node versions, newest first.
     /// Explains that nvm isn't installed (or isn't where we looked) and how to fix it.
     fn not_found_message(&self, dir: &Path) -> String {
         let (name, url, env) = match self.flavor {
@@ -161,6 +167,7 @@ impl Install {
         )
     }
 
+    /// Lists installed Node versions, newest first.
     pub fn installed_versions(&self) -> Result<Vec<NodeVersion>> {
         let dir = self.versions_dir();
         let entries = match fs::read_dir(&dir) {
@@ -310,7 +317,8 @@ impl Install {
     }
 }
 
-fn env_path(key: &str) -> Option<PathBuf> {
+/// A path from an environment variable, ignoring empty values.
+pub(crate) fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -411,12 +419,8 @@ fn bin_names(package: &str, bin: &serde_json::Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::write;
     use tempfile::TempDir;
-
-    fn write(path: &Path, contents: &str) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
 
     fn add_packages(modules: &Path) {
         write(

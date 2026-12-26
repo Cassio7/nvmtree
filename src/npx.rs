@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::SystemTime;
 use std::{fs, thread};
 
-use crate::nvm::{GlobalPackage, read_package};
+use crate::nvm::{GlobalPackage, env_path, read_package};
 
 /// A package `npx` downloaded, from one cache folder.
 #[derive(Debug, Clone)]
@@ -26,18 +26,13 @@ pub struct NpxPackage {
 /// The npx cache folder: `$npm_config_cache/_npx`, else npm's default cache
 /// (`~/.npm`, or `%LOCALAPPDATA%\npm-cache` on Windows).
 pub fn cache_dir() -> Option<PathBuf> {
-    let env = |key| {
-        std::env::var_os(key)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let npm_cache = env("npm_config_cache")
-        .or_else(|| env("NPM_CONFIG_CACHE"))
+    let npm_cache = env_path("npm_config_cache")
+        .or_else(|| env_path("NPM_CONFIG_CACHE"))
         .or_else(|| {
             if cfg!(windows) {
-                env("LOCALAPPDATA").map(|d| d.join("npm-cache"))
+                env_path("LOCALAPPDATA").map(|d| d.join("npm-cache"))
             } else {
-                env("HOME").map(|h| h.join(".npm"))
+                env_path("HOME").map(|h| h.join(".npm"))
             }
         })?;
     Some(npm_cache.join("_npx"))
@@ -120,7 +115,7 @@ fn requested_packages(folder: &Path) -> Option<Vec<String>> {
 pub fn matching<'a>(packages: &'a [NpxPackage], query: &str) -> Vec<&'a NpxPackage> {
     packages
         .iter()
-        .filter(|p| p.package.name == query || p.package.bins.iter().any(|b| b == query))
+        .filter(|p| p.package.matches(query))
         .collect()
 }
 
@@ -186,13 +181,9 @@ fn dir_size(dir: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::write;
     use std::time::Duration;
     use tempfile::TempDir;
-
-    fn write(path: &Path, contents: &str) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
 
     /// An `_npx/<hash>` folder for `specs`, with `packages` = (name, package.json).
     fn add_entry(cache: &Path, hash: &str, specs: &[&str], packages: &[(&str, &str)]) -> PathBuf {
