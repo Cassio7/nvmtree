@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   push:
+    branches: [main] # pull requests have their own trigger
     paths:
       - Cargo.toml
       - Cargo.lock

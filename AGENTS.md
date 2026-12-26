@@ -131,11 +131,14 @@ CI's native Linux/macOS/Windows jobs are the cross-platform check.
 
 ## CI / releases
 
-- `.github/workflows/ci.yml` — on push to `main`/`master` and PRs: fmt, clippy, tests on Ubuntu, macOS, Windows;
+- `.github/workflows/ci.yml` — on push to `main` and PRs (a newer push cancels the
+  run in progress): fmt on Ubuntu; clippy, tests on Ubuntu, macOS, Windows;
   shellcheck `install.sh` and parse-check `install.ps1`.
-- `.github/workflows/release.yml` — pushing a `v*` tag builds release binaries
-  (Linux x64/arm64, macOS arm64/x64, Windows x64) and attaches them to a GitHub
-  release, then `verify-install` installs that release with the real install
+- `.github/workflows/release.yml` — pushing a `v*` tag creates a draft
+  release, builds release binaries
+  (Linux x64/arm64, macOS arm64/x64, Windows x64) and attaches them,
+  publishes the release once all are there (a failed build leaves the draft:
+  re-run the failed jobs), then `verify-install` installs that release with the real install
   scripts on Linux x64/arm64, macOS and Windows (pwsh + PowerShell 5.1).
 - Release asset names have NO version (`nvmtree-<target>[.exe]`) so
   `releases/latest/download/<asset>` links always work. `install.sh` /
@@ -151,8 +154,9 @@ CI's native Linux/macOS/Windows jobs are the cross-platform check.
   bump them. `dtolnay/rust-toolchain` pins the `stable` branch head, so it needs
   `toolchain: stable` in `with:`.
 - Token permissions are least-privilege: workflows default to
-  `contents: read`; only the release `build` job gets `contents: write`,
-  `id-token: write` and `attestations: write`.
+  `contents: read`; only the release jobs that write get more
+  (`create-release`, `build`, `publish`: `contents: write`; `build` also
+  `id-token: write` and `attestations: write`).
 - In `run:` blocks, never interpolate `${{ ... }}`; pass values through `env:`
   and use `"$VAR"` (expressions are fine in `runs-on`, `with:`, `if:`, `env:`).
 - To release: bump `version` in `Cargo.toml`, commit (`chore: release vX.Y.Z`),
